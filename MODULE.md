@@ -1,0 +1,90 @@
+# Aufbau und Module
+
+Die App besteht aus einer HTML-Datei, einer CSS-Datei und mehreren JavaScript-Dateien. Es gibt keinen Build-Schritt: Die Dateien werden in `index.html` der Reihe nach mit normalen `<script>`-Tags geladen und teilen sich einen gemeinsamen Gültigkeitsbereich. Eine Funktion aus einer Datei kann also direkt in einer anderen verwendet werden.
+
+## Dateien
+
+```
+index.html                  Einstieg: lädt CSS und Skripte in fester Reihenfolge
+css/app.css                 gesamtes Aussehen, inkl. Handy-Ansicht und Dunkelmodus
+js/core/                    Kern, wird von allen Modulen gebraucht
+  config.js                 Version (VER, VERD), Client-ID (CFG), Icon, Design-Umschaltung
+  util.js                   $, esc, toast, Rückfragen (ask, sure), Symbole (IC), Fortschritt (prog, busy, work),
+                            IndexedDB (idb, idbClear), Dateiauswahl, Datum (fmt), Namenserkennung (parseName)
+  state.js                  Zustand S, byId, byP, cur, genres, m (Metadaten eines Stücks), bad, fname (Ordnername),
+                            base, srcOf/itemOf/inC (welches Stück zu einem Konzert-Eintrag gehört)
+  noten.js                  Notenstimmen ohne Oberfläche: Bibliotheken laden (needLib), Besetzung (bes, BES_BB, vName,
+                            vMissing), Stimmenerkennung (voiceOf, matchVoice), Seitenanalyse mit Texterkennung,
+                            Bereiche/Schnitte, Sitzung NT, Speichern/Laden (ntSerialize, ntRestore), PDF einer Stimme (ntPdf)
+  onedrive.js               Anmeldung (tok), Graph-Zugriff (gf, up), Ordner/Dateien (GD, GF; GD.copyTo kopiert
+                            auf dem Server), Archiv verbinden, lesbarer Ort (rootPath)
+  data.js                   Archiv einlesen (scan, refresh), Metadaten speichern (save, saveM),
+                            Hintergrund-Warteschlange (enq), Schnellstart-Index, moveDir, copyDir, folderFor
+  ui.js                     Anmeldeseite (gate), Grundgerüst (shell), render(), Kern-Aktionen A, Ereignisse
+js/modules/                 Funktionen, die man einzeln weiterentwickeln kann
+  uebersicht.js             Startseite
+  archiv.js                 Stückliste, Filter, Cover, Stückseite mit Reitern, Bearbeiten, PDFs, neues Stück
+  einsortieren.js           lose PDFs zu Stücken machen
+  konzerte.js               Konzerte, Programm, Nummerierung, Stücke ins Konzert kopieren
+  audio.js                  Demoaufnahmen pro Konzert
+  vorschlaege.js            Komponist/Arrangeur aus Ordnername oder PDF
+  einstellungen.js          Darstellung und Akzentfarbe (Farben in ACC, config.js), Besetzung (cfg.bes)
+  statistik.js              Aufführungen (history), Ansicht Statistik, Dauer aus Demoaufnahme, Programmdauer
+  stimmen.js                Stimmen erkennen und zuteilen (Ansicht stimmen, S.st = 'list'|'edit'), Einzel-PDFs im
+                            Unterordner Stimmen, Reiter «Noten» (stTab), Filter «Stimmen nicht erkannt/unvollständig»
+lib/                        pdf.js, pdf-lib, Tesseract; nur über needLib() laden, nie fest in index.html
+js/main.js                  Start der App, muss immer als letzte Datei geladen werden
+```
+
+## Reihenfolge
+
+Kern → Module → `main.js`. Ein Modul darf beim Laden nur auf Dinge aus dem Kern zugreifen. Innerhalb von Funktionen (die erst später aufgerufen werden) darf es alles verwenden, auch Funktionen anderer Module.
+
+## Erweiterungspunkte
+
+Ein neues Modul hängt sich über vier Stellen in die App ein, alle in `js/core/ui.js` definiert:
+
+| Was | Wie |
+|---|---|
+| Eigene Ansicht im Hauptbereich | `VIEWS.meineansicht = () => '<div class="bar"><h1>…</h1></div>…'` |
+| Eintrag in der Seitenleiste | `NAV.push({view:'meineansicht', label:'Mein Modul', count:()=>S.data.length})` (`count` ist optional) |
+| Aktionen für Knöpfe | `Object.assign(A, { meineAktion(v){ … render() } })`, im HTML `<button data-a="meineAktion" data-v="…">` |
+| Reiter auf der Stückseite | `DETAIL.push({id:'meinreiter', label:'Mein Reiter', html:x=>'…', count:x=>3})` (`count` optional). Eine einfache Funktion `x=>html` erscheint im Reiter «Angaben». |
+| Aktion während Hintergrund-Aktualisierung erlauben | `SAFE.add('meineAktion')` (nur für Aktionen, die nichts verändern) |
+
+## Beispiel: neues Modul
+
+`js/modules/statistik.js`:
+
+```js
+// Modul Statistik: Stücke pro Genre
+VIEWS.statistik=()=>`<div class="bar"><h1>Statistik</h1></div><div class="pan">`+
+  genres().map(g=>`<div class="it"><span>${esc(nice(g))}</span><small>${S.data.filter(x=>x.g===g).length}</small></div>`).join('')+
+  `</div>`;
+NAV.push({view:'statistik',label:'Statistik'});
+```
+
+Dann in `index.html` vor `main.js` eintragen:
+
+```html
+<script src="js/modules/statistik.js"></script>
+```
+
+## Regeln für Änderungen
+
+- **Daten speichern:** Änderungen an Stückdaten in `S.M.pieces[id]`, an Konzerten in `S.M.concerts`, gemeinsame Einstellungen in `S.M.cfg`, danach `saveM()`. Das schreibt `_notenarchiv.json` im Hintergrund und prüft dabei, ob jemand anderes gleichzeitig gespeichert hat.
+- **Dateien und Ordner:** über die Methoden von `GD`/`GF` (`getDirectoryHandle`, `getFileHandle`, `move`, `rename`, `del`) bzw. `put()`; längere Vorgänge mit `work('Text …', async()=>{…})` für den Fortschrittsbalken, Hintergrundarbeit mit `enq('Text', async()=>{…})`.
+- **Anzeigen:** Ansichten liefern HTML-Text; Werte aus dem Archiv immer mit `esc()` einsetzen. Nach einer Änderung `render()` aufrufen.
+- **Einheitliche Bedienung:**
+  - Rückfragen nur mit `await sure('Titel?', 'Text', 'Löschen')` (roter Knopf) oder `await ask(...)` mit eigenen Knöpfen, nie mit `confirm()` oder `prompt()`.
+  - Löschen mit `IC.del` (Papierkorb), aus einer Liste entfernen mit `IC.rm`, Schliessen mit ✕. Knöpfe dafür: `<button class="mini del" … title="…" aria-label="…">`.
+  - Dialoge in `#dlg`: Knöpfe unten rechts in `<div class="row dlgb">`, zuerst «Abbrechen» (`data-a="dclose"`), dann der Hauptknopf mit Klasse `b p`. Enter löst den Hauptknopf aus.
+  - Meldungen mit `toast('Text')`, Fehler mit `toast('Text', 1)`; Fehler bleiben stehen, bis man sie antippt.
+  - Aktionen, die das Stück verlassen, in `LEAVE` (ui.js) aufnehmen; dann fragt die App bei ungespeicherten Änderungen nach.
+  - Darstellung über Klassen in `css/app.css`, nicht mit `style="…"`.
+- **Version:** bei jeder Änderung `VER` und `VERD` in `js/core/config.js` sowie den Abschnitt «Version» im README anpassen.
+- **Abhängigkeiten zwischen Modulen:** `data.js` ruft beim Aktualisieren `loadAudio()` (audio.js) und `checkC()` (konzerte.js) auf, falls vorhanden. Die Stückseite im Archiv-Modul zeigt die Konzerte und verwendet `addToC()`; der Reiter «Noten» kommt von `stTab()` (stimmen.js), der Filter von `stFilt()`. `ui.js` fragt über `stDirty()`/`stLeave()` nach ungespeicherter Stimmen-Zuteilung. Das Konzert-Modul kopiert `_stimmen.json` und den Ordner `Stimmen` mit. Wer ein Modul entfernt, muss diese Stellen prüfen.
+
+## Testen
+
+Die Skripte laufen nur über `http(s)`, nicht durch Doppelklick auf die Datei, weil die Microsoft-Anmeldung eine Webadresse braucht. Am einfachsten mit GitHub Pages dieses Repositorys. Dessen Adresse (`https://grobma.github.io/Notenarchiv-dev/`) muss als zusätzliche Umleitungs-URI in der App-Registrierung stehen.
